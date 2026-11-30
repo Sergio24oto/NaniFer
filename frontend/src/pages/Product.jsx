@@ -124,7 +124,7 @@ export default function Product({ product: initialProduct, onClose, onAdd, manua
 
   const requiresIceCreamFlavors = ASK_ICE_CREAM_FLAVORS && !manual && !productFlavors.length && iceCreamMax;
   const missingIceCreamFlavors = requiresIceCreamFlavors && !chosen.length;
-  const missingPreparation = prepOptions.length > 0 && !selectedPrep;
+  const missingPreparation = !isCombo && prepOptions.length > 0 && !selectedPrep;
 
   const updateQuantity = (newQty) => {
     const q = Math.max(1, Math.min(99, newQty));

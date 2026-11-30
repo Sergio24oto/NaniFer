@@ -248,9 +248,15 @@ def ensure_schema():
             from .services import ensure_recarga_virtual
             ensure_recarga_virtual(db)
 
-            # Licuados preparation & flavor options seed check
+            # Licuados preparation & flavor options seed check (excluding combos like "Combo Tradicional: Licuado y Tostado")
             try:
                 for lic in db.scalars(select(Product).where(Product.name.ilike("%licuado%"))):
+                    is_combo_lic = bool(lic.combo_config and lic.combo_config.get("is_combo")) or ("combo" in (lic.name or "").lower())
+                    if is_combo_lic:
+                        if lic.flavor_options or getattr(lic, "preparation_options", None):
+                            lic.flavor_options = []
+                            lic.preparation_options = []
+                        continue
                     if not lic.flavor_options:
                         lic.flavor_options = ["Banana", "Frutilla", "Durazno", "Mixto"]
                     if not getattr(lic, "preparation_options", None):
