@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Camera, Tag, Layers, Plus, Trash2, Sliders, ChevronDown, ChevronUp, GripVertical, X } from 'lucide-react';
+import { Camera, Tag, Layers, Plus, Trash2, Sliders, ChevronDown, ChevronUp, GripVertical, X, ArrowUpDown } from 'lucide-react';
 import { request, useStore, refresh, submitOnce, pendingOperation } from '../store';
 import { Modal, Badge } from '../components';
 import { money } from '../domain';
 import ComboEditor from './ComboEditor';
+import MenuOrderModal from './MenuOrderModal';
 import '../menu-management.css';
 
 function Editor({ item, kind, data, onClose, onSaved }) {
@@ -1263,6 +1264,7 @@ export default function MenuManagement() {
   const [archived, setArchived] = useState(false);
   const [editor, setEditor] = useState(null);
   const [comboEditorItem, setComboEditorItem] = useState(null);
+  const [orderingModal, setOrderingModal] = useState(false);
   const [confirmModal, setConfirmModal] = useState(null);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -1439,6 +1441,25 @@ export default function MenuManagement() {
             onClick={() => setComboEditorItem({})}
           >
             ✨ + Nuevo combo
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            style={{
+              background: '#fffbeb',
+              borderColor: '#f59e0b',
+              color: '#92400e',
+              fontWeight: 700,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+            disabled={!data || !s.connected}
+            onClick={() => setOrderingModal(true)}
+            title="Ordenar visualmente los productos de cualquier categoría o subcategoría"
+          >
+            <ArrowUpDown size={15} />
+            Ordenar carta
           </button>
           <button className="secondary" disabled={!data || !s.connected} onClick={() => setEditor({ kind: 'categories' })}>
             + Nueva categoría
@@ -1694,9 +1715,9 @@ export default function MenuManagement() {
                         type="button"
                         className="secondary"
                         style={{ padding: '3px 7px', fontSize: '11px' }}
-                        disabled={!s.connected || busy || idx === 0}
+                        disabled={!s.connected || busy || idx === 0 || Boolean(search.trim())}
                         onClick={() => handleMoveProduct(item.id, 'up')}
-                        title="Subir posición en la carta"
+                        title={search.trim() ? 'Usá el botón "Ordenar carta" arriba para cambiar el orden' : 'Subir posición en esta lista'}
                       >
                         ▲
                       </button>
@@ -1704,9 +1725,9 @@ export default function MenuManagement() {
                         type="button"
                         className="secondary"
                         style={{ padding: '3px 7px', fontSize: '11px' }}
-                        disabled={!s.connected || busy || idx === itemsList.length - 1}
+                        disabled={!s.connected || busy || idx === itemsList.length - 1 || Boolean(search.trim())}
                         onClick={() => handleMoveProduct(item.id, 'down')}
-                        title="Bajar posición en la carta"
+                        title={search.trim() ? 'Usá el botón "Ordenar carta" arriba para cambiar el orden' : 'Bajar posición en esta lista'}
                       >
                         ▼
                       </button>
@@ -1897,6 +1918,19 @@ export default function MenuManagement() {
             const wasEditing = Boolean(comboEditorItem.id);
             setComboEditorItem(null);
             setMessage(wasEditing ? '¡Combo actualizado con éxito!' : '¡Combo creado y publicado con éxito!');
+            await load();
+            await refresh();
+          }}
+        />
+      )}
+
+      {orderingModal && data && (
+        <MenuOrderModal
+          data={data}
+          initialCategoryId={filter}
+          initialSubFilter={subFilter}
+          onClose={() => setOrderingModal(false)}
+          onSaved={async () => {
             await load();
             await refresh();
           }}
