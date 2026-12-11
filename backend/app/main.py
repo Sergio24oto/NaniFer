@@ -91,6 +91,8 @@ def ensure_schema():
                 conn.execute(text("ALTER TABLE orders ADD COLUMN seen_at DATETIME NULL"))
                 conn.execute(text("UPDATE orders SET seen_at = created_at WHERE seen_at IS NULL"))
                 logging.info("Added missing column seen_at to orders table.")
+            from .models import QrEvent
+            QrEvent.__table__.create(bind=conn, checkfirst=True)
     except Exception as e:
         logging.error("Fallback schema check failed: %s", e)
 

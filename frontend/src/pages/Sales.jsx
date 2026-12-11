@@ -22,6 +22,7 @@ import {
   sortAndFilterProducts,
 } from "../salesView";
 import { useStore, request, submitOnce, pendingOperation } from "../store";
+import StrategicData from "./StrategicData";
 
 const dateTime = (value) =>
   new Intl.DateTimeFormat("es-AR", {
@@ -361,7 +362,10 @@ export default function Sales() {
   const seq = useRef(0);
   const inputsDirty = useRef(false);
   const query = salesQuery(range);
-  const [view, setView] = useState("operations"); // "operations" | "products"
+  const [view, setView] = useState("operations"); // "operations" | "products" | "strategic"
+  const [strategicData, setStrategicData] = useState(null);
+  const [strategicLoading, setStrategicLoading] = useState(false);
+  const [strategicError, setStrategicError] = useState("");
   const [productSort, setProductSort] = useState("units"); // "units" | "revenue"
   const [productCategory, setProductCategory] = useState("");
   const [productSearch, setProductSearch] = useState("");
@@ -418,6 +422,31 @@ export default function Sales() {
       clearInterval(timer);
     };
   }, [query, reload]);
+  useEffect(() => {
+    if (view !== "strategic" || !admin) return;
+    let live = true;
+    async function loadStrategic() {
+      setStrategicLoading(true);
+      try {
+        const res = await request("/sales/strategic" + query);
+        if (live) {
+          setStrategicData(res);
+          setStrategicError("");
+        }
+      } catch (e) {
+        if (live) setStrategicError(e.message || "No se pudieron cargar los datos estratégicos.");
+      } finally {
+        if (live) setStrategicLoading(false);
+      }
+    }
+    void loadStrategic();
+    const timer = setInterval(loadStrategic, 15000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [view, query, reload, admin]);
+
   const detail = data?.sales.find((s) => s.id === selected);
   const pages = Math.max(1, Math.ceil((data?.sales.length || 0) / 20));
   const visiblePage = Math.min(page, pages - 1);
@@ -632,9 +661,27 @@ export default function Sales() {
               <span>Rendimiento de Productos (Más y menos vendidos)</span>
               <span className="tab-pill">{productPerf.soldProducts.length}</span>
             </button>
+            {admin && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view === "strategic"}
+                className={`sales-tab-btn ${view === "strategic" ? "active" : ""}`}
+                onClick={() => setView("strategic")}
+              >
+                <BarChart3 size={18} />
+                <span>Datos estratégicos</span>
+              </button>
+            )}
           </div>
 
-          {view === "operations" ? (
+          {view === "strategic" ? (
+            <StrategicData
+              data={strategicData}
+              loading={strategicLoading}
+              error={strategicError}
+            />
+          ) : view === "operations" ? (
             <>
               <details className="panel">
                 <summary>Totales por jornada</summary>

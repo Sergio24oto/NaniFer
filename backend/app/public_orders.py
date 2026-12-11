@@ -1,10 +1,12 @@
 """Device-scoped QR orders and cart-free calls. No public account access."""
-from fastapi import APIRouter, Depends, Header
+from datetime import timedelta
+from typing import Literal
+from fastapi import APIRouter, Depends, Header, Request
 from sqlalchemy import select
 from pydantic import Field
-from .auth import digest, current_session
+from .auth import COOKIE, digest, current_session
 from .db import get_db
-from .models import Order, OrderItem, Visit, AttentionCall, Operation, now
+from .models import Order, OrderItem, Visit, AttentionCall, Operation, Session, Table, QrEvent, now
 from .schemas import StrictModel, ItemIn, OrderIn
 from .services import lock_table, lock_visit, make_order, once, uid, fail, iso
 
@@ -74,3 +76,51 @@ def attend(id:str,auth=Depends(current_session),db=Depends(get_db)):
  if c.pending_table:
   c.pending_table=None;c.attended_at=now();c.attended_by=auth[0].id
  db.commit();return call_json(c)
+
+
+class QrTrackIn(StrictModel):
+ eventType: Literal['scan', 'category', 'cart_add']
+ label: str = Field(default='', max_length=120)
+
+
+@router.post('/public/qr/{number}/track')
+def track_qr_event(number: int, data: QrTrackIn, request: Request, who=Depends(device), db=Depends(get_db)):
+ # Ignore events coming from devices logged in as staff or admin (POS/waitress computer)
+ token = request.cookies.get(COOKIE, '')
+ if token:
+  sess = db.get(Session, digest(token))
+  if sess and sess.expires_at > now():
+   return {'recorded': False, 'reason': 'staff'}
+
+ t = db.get(Table, number)
+ if not t or not t.active:
+  return {'recorded': False, 'reason': 'invalid_table'}
+
+ clean_label = (data.label or '').strip()[:120]
+ window_start = now() - timedelta(minutes=30)
+ existing = db.scalar(
+  select(QrEvent.id)
+  .where(
+   QrEvent.event_type == data.eventType,
+   QrEvent.table_number == number,
+   QrEvent.device_hash == who,
+   QrEvent.label == clean_label,
+   QrEvent.created_at >= window_start,
+  )
+  .limit(1)
+ )
+ if existing:
+  return {'recorded': False, 'dedup': True}
+
+ db.add(
+  QrEvent(
+   id=uid(),
+   event_type=data.eventType,
+   table_number=number,
+   device_hash=who,
+   label=clean_label,
+   created_at=now(),
+  )
+ )
+ db.commit()
+ return {'recorded': True}

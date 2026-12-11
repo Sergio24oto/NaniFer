@@ -141,3 +141,43 @@ def test_qr_order_seen_at_lifecycle_when_opening_table(qr):
  assert ack2.status_code==200 and ack2.json()['acknowledged']==1
  st4=staff.get('/api/state').json()
  assert all(o['seenAt'] is not None for o in st4['orders'] if o['accountId']==visit_id)
+
+
+def test_qr_tracking_anti_staff_dedup_and_strategic_analytics(qr):
+ from app.models import QrEvent
+ f=qr;a=client();staff=f['client']
+ try:
+  # 1. Staff cannot access /api/sales/strategic
+  assert staff.get('/api/sales/strategic').status_code==403
+
+  # 2. Events sent from a staff-authenticated device must be ignored (anti-staff filter)
+  r_staff=staff.post(f"/api/public/qr/{f['table']}/track",json={'eventType':'scan'},headers={'X-Public-Device':key()+key()})
+  assert r_staff.status_code==200 and r_staff.json()['recorded'] is False and r_staff.json()['reason']=='staff'
+
+  # 3. Customer scans QR -> recorded=True; duplicate scan within 30 min -> recorded=False (dedup)
+  r_scan1=a.post(f"/api/public/qr/{f['table']}/track",json={'eventType':'scan'})
+  assert r_scan1.status_code==200 and r_scan1.json()['recorded'] is True
+  r_scan2=a.post(f"/api/public/qr/{f['table']}/track",json={'eventType':'scan'})
+  assert r_scan2.status_code==200 and r_scan2.json()['recorded'] is False and r_scan2.json()['dedup'] is True
+
+  # 4. Customer opens category and adds to cart, then sends a QR order
+  assert a.post(f"/api/public/qr/{f['table']}/track",json={'eventType':'category','label':'Helados'}).json()['recorded'] is True
+  assert a.post(f"/api/public/qr/{f['table']}/track",json={'eventType':'cart_add'}).json()['recorded'] is True
+  assert send(a,f).status_code==200
+
+  # 5. Promote to admin and query /api/sales/strategic
+  with SessionLocal() as db:
+   db.get(User,f['user_id']).role='admin';db.commit()
+  st=staff.get('/api/sales/strategic')
+  assert st.status_code==200, st.text
+  data=st.json()
+  assert data['funnel']['scanSessions']>=1
+  assert data['funnel']['cartAddSessions']>=1
+  assert data['funnel']['qrOrdersCount']>=1
+  assert data['comparison']['qrOrdersCount']>=1
+  assert any(c['name']=='Helados' and c['views']>=1 for c in data['topCategories'])
+  assert any(t['table']==f['table'] and t['scans']>=1 and t['qrOrders']>=1 for t in data['topTables'])
+ finally:
+  with SessionLocal() as db:
+   db.execute(delete(QrEvent).where(QrEvent.table_number==f['table']))
+   db.commit()

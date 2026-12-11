@@ -312,3 +312,13 @@ class UploadedImage(Base):
     mime_type: Mapped[str] = mapped_column(String(50), default="image/webp")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
+
+class QrEvent(Base):
+    __tablename__ = "qr_events"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(24), index=True)  # "scan" | "category" | "cart_add"
+    table_number: Mapped[int] = mapped_column(Integer, index=True)
+    device_hash: Mapped[str] = mapped_column(String(64), index=True)
+    label: Mapped[str] = mapped_column(String(120), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+

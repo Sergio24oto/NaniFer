@@ -88,11 +88,35 @@ function getProductImage(p, catName = "") {
   return getCategoryCardImage({ name: catName || p.category });
 }
 
+function trackQrEvent(table, eventType, label = "") {
+  if (!table) return;
+  try {
+    const dedupKey = `nf.qr.track.${table}.${eventType}.${label}`;
+    const lastTs = Number(sessionStorage.getItem(dedupKey) || 0);
+    if (Date.now() - lastTs < 30 * 60 * 1000) return;
+    sessionStorage.setItem(dedupKey, String(Date.now()));
+    fetch(`/api/public/qr/${table}/track`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "NaniFer",
+        "X-Public-Device": publicDevice(),
+      },
+      body: JSON.stringify({ eventType, label: String(label || "").slice(0, 120) }),
+    }).catch(() => {});
+  } catch {}
+}
+
 export default function DigitalMenu({ table }) {
   useEffect(() => {
     document.body.classList.add("public-menu-page");
     return () => document.body.classList.remove("public-menu-page");
   }, []);
+
+  useEffect(() => {
+    trackQrEvent(table, "scan");
+  }, [table]);
 
   const s = useStore();
   const [selected, setSelected] = useState(null);
@@ -110,6 +134,10 @@ export default function DigitalMenu({ table }) {
 
   const openCategory = (catId) => {
     setSelected(catId);
+    const foundCat = (s.catalog?.categories || []).find((c) => c.id === catId);
+    if (foundCat?.name) {
+      trackQrEvent(table, "category", foundCat.name);
+    }
     try {
       window.history.pushState({ category: catId }, "");
     } catch {}
@@ -261,6 +289,9 @@ export default function DigitalMenu({ table }) {
   const setCart = (c) => {
     localStorage.setItem("nf.public.cart." + table, JSON.stringify(c));
     setCartState(c);
+    if (Array.isArray(c) && c.length > 0) {
+      trackQrEvent(table, "cart_add");
+    }
   };
 
   const handleSmartAddToCart = (itemToAdd) => {
