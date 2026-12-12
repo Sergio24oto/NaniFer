@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useStore, request } from "../store";
 import { money, estimate, operationId, tableLabel, isIceCreamProduct, isIceCreamDipEligible, ASK_ICE_CREAM_FLAVORS } from "../domain";
 import Product from "./Product";
@@ -6,6 +6,7 @@ import PublicCart, { publicDevice } from "./PublicCart";
 import SmartUpsellSheet from "./SmartUpsellSheet";
 import { detectProductType, getSmartPairingSuggestions } from "../smartUpsell";
 import { resolveCategorySections } from "../menuSections";
+import { searchMenuProducts } from "../menuSearch";
 
 function Photo({ src, alt, ...props }) {
   const [failed, setFailed] = useState(false);
@@ -121,10 +122,12 @@ export default function DigitalMenu({ table }) {
   const s = useStore();
   const [selected, setSelected] = useState(null);
   const [subFilter, setSubFilter] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [swipeProgress, setSwipeProgress] = useState(0);
   const touchStartRef = useRef({ x: 0, y: 0, time: 0, fromEdge: false });
 
   const handleBack = () => {
+    setSearchQuery("");
     if (window.history.state && window.history.state.category) {
       window.history.back();
     } else {
@@ -133,6 +136,7 @@ export default function DigitalMenu({ table }) {
   };
 
   const openCategory = (catId) => {
+    setSearchQuery("");
     setSelected(catId);
     const foundCat = (s.catalog?.categories || []).find((c) => c.id === catId);
     if (foundCat?.name) {
@@ -145,6 +149,7 @@ export default function DigitalMenu({ table }) {
 
   useEffect(() => {
     const onPopState = (e) => {
+      setSearchQuery("");
       if (!e.state?.category) {
         setSelected(null);
       } else {
@@ -360,6 +365,18 @@ export default function DigitalMenu({ table }) {
   };
 
   const cat = s.catalog.categories.find((c) => c.id === selected);
+  const trimmedSearch = searchQuery.trim();
+  const isSearching = trimmedSearch.length > 0;
+
+  const searchResults = useMemo(
+    () =>
+      isSearching
+        ? searchMenuProducts(s.catalog.products, s.catalog.categories, trimmedSearch, {
+            activeCategory: cat || null,
+          })
+        : [],
+    [isSearching, s.catalog.products, s.catalog.categories, trimmedSearch, cat]
+  );
 
   if (s.error) {
     return (
@@ -378,6 +395,217 @@ export default function DigitalMenu({ table }) {
         )
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
     : [];
+
+  const renderProductRow = (p, { showCategoryTag = false } = {}) => {
+    const hasOptions =
+      (p.sizes?.length > 0) ||
+      (p.extras?.length > 0) ||
+      (p.flavorOptions?.length > 0) ||
+      (p.preparationOptions?.length > 0) ||
+      isIceCreamDipEligible(p) ||
+      (ASK_ICE_CREAM_FLAVORS && isIceCreamProduct(p)) ||
+      (p.comboConfig?.is_combo);
+    const prodCatName = p.category || cat?.name || "";
+    const prodImg = getProductImage(p, prodCatName);
+    return (
+      <div
+        key={p.id}
+        className={`editorial-product-row ${!p.available ? "unavailable" : ""}`}
+        onClick={() => {
+          if (!p.available) return;
+          if (hasOptions) setProduct(p);
+          else handleQuickAdd(p);
+        }}
+      >
+        <div className="editorial-product-thumb">
+          <img
+            src={prodImg}
+            alt={p.name}
+            loading="lazy"
+            onError={(e) => {
+              e.currentTarget.onerror = null;
+              if (prodImg && prodImg.startsWith("/menu/") && !prodImg.startsWith("/menu/headers/")) {
+                const filename = prodImg.replace("/menu/", "");
+                e.currentTarget.src = "/api/uploads/menu/" + filename;
+                return;
+              }
+              e.currentTarget.src = getCategoryCardImage({ name: prodCatName });
+            }}
+          />
+        </div>
+
+        <div className="editorial-item-info">
+          <div className="editorial-title-line">
+            <h2 className="editorial-product-name">{p.name.toUpperCase()}</h2>
+            <span className="editorial-dots" aria-hidden="true" />
+            <span className="editorial-price">
+              {p.pricePending ? "Consultar" : money(p.price)}
+            </span>
+          </div>
+
+          {showCategoryTag && prodCatName && (
+            <div className="menu-search-cat-row">
+              <span className="menu-search-cat-chip">{prodCatName}</span>
+            </div>
+          )}
+
+          {p.description && (
+            <p className="editorial-product-desc">{p.description}</p>
+          )}
+
+          {p.comboConfig?.is_combo && (
+            <div className="editorial-sizes-pills">
+              <span className="editorial-size-tag" style={{ background: '#fff7ed', color: '#ea580c', border: '1px solid #fed7aa', fontWeight: 700 }}>
+                Armá tu combo ✨
+              </span>
+            </div>
+          )}
+
+          {p.sizes?.length > 0 && (
+            <div className="editorial-sizes-pills">
+              {p.sizes.map((z) => {
+                const sizePrice =
+                  z.salePrice != null && z.salePrice !== ""
+                    ? z.salePrice
+                    : z.price != null && p.price != null
+                    ? Number(p.price) + Number(z.price)
+                    : z.price != null
+                    ? z.price
+                    : p.price;
+                return (
+                  <span key={z.name} className="editorial-size-tag">
+                    {z.name}
+                    {sizePrice != null ? ` · ${money(sizePrice)}` : ""}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
+          {p.flavorOptions?.length > 0 && (
+            <div className="editorial-sizes-pills">
+              <span className="editorial-size-tag" style={{ background: '#f8fafc', color: '#475569', border: '1px solid #cbd5e1' }}>
+                Sabores: {p.flavorOptions.join(" · ")}
+              </span>
+            </div>
+          )}
+
+          {p.preparationOptions?.length > 0 && (
+            <div className="editorial-sizes-pills">
+              <span className="editorial-size-tag" style={{ background: '#f0f9ff', color: '#0369a1', border: '1px solid #bae6fd' }}>
+                Base: {p.preparationOptions.join(" · ")}
+              </span>
+            </div>
+          )}
+
+          {!p.available && !p.pricePending && (
+            <span className="editorial-unavailable-badge">Agotado</span>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className="editorial-add-btn"
+          disabled={!p.available || cart.length >= 50 || !!localStorage.getItem("nf.public.pending." + table)}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (hasOptions) setProduct(p);
+            else handleQuickAdd(p);
+          }}
+          aria-label={`Agregar ${p.name}`}
+          title={hasOptions ? "Personalizar y agregar" : "Agregar 1 al pedido"}
+        >
+          +
+        </button>
+      </div>
+    );
+  };
+
+  const renderSearchBar = (placeholder = "Buscar en la carta (ej. cerveza, café, tostado, sin TACC...)") => (
+    <div className="menu-search-wrap" role="search">
+      <svg
+        className="menu-search-icon"
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="11" cy="11" r="8" />
+        <line x1="21" y1="21" x2="16.65" y2="16.65" />
+      </svg>
+      <input
+        type="search"
+        className="menu-search-input"
+        value={searchQuery}
+        onChange={(e) => setSearchQuery(e.target.value)}
+        placeholder={placeholder}
+        aria-label="Buscar productos en la carta"
+        autoComplete="off"
+        enterKeyHint="search"
+      />
+      {isSearching && (
+        <button
+          type="button"
+          className="menu-search-clear"
+          onClick={() => setSearchQuery("")}
+          aria-label="Limpiar búsqueda"
+          title="Limpiar búsqueda"
+        >
+          ✕
+        </button>
+      )}
+    </div>
+  );
+
+  const renderSearchResults = () => (
+    <section className="menu-search-results" aria-live="polite">
+      <div className="menu-search-results-header">
+        <div>
+          <span className="menu-search-results-eyebrow">RESULTADOS EN TODA LA CARTA</span>
+          <h2 className="menu-search-results-title">
+            “{trimmedSearch}”{" "}
+            <small>
+              ({searchResults.length}{" "}
+              {searchResults.length === 1 ? "producto" : "productos"})
+            </small>
+          </h2>
+        </div>
+        <button
+          type="button"
+          className="menu-search-reset-btn"
+          onClick={() => setSearchQuery("")}
+        >
+          {cat ? `Volver a ${cat.name}` : "Ver categorías"}
+        </button>
+      </div>
+
+      {searchResults.length > 0 ? (
+        <div className="editorial-card menu-search-results-card">
+          <div className="editorial-products-list">
+            {searchResults.map((p) => renderProductRow(p, { showCategoryTag: true }))}
+          </div>
+        </div>
+      ) : (
+        <div className="menu-search-empty">
+          <span className="menu-search-empty-icon" aria-hidden="true">🔎</span>
+          <strong>No encontramos “{trimmedSearch}” en la carta</strong>
+          <p>Probá con otra palabra (por ejemplo: café, licuado, cerveza, tostado o helado).</p>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setSearchQuery("")}
+          >
+            {cat ? `Volver a ${cat.name}` : "Ver todas las categorías"}
+          </button>
+        </div>
+      )}
+    </section>
+  );
 
   const totalItemsCount = cart.reduce((n, i) => n + i.quantity, 0);
   const totalCartAmount = cart.reduce((n, i) => n + i.unitPrice * i.quantity, 0);
@@ -487,46 +715,54 @@ export default function DigitalMenu({ table }) {
             </div>
           </div>
 
-          <div className="menu-section-title">
-            <div className="section-title-left">
-              <span>NUESTRA CARTA</span>
-              <h2>¿Qué te gustaría disfrutar hoy?</h2>
-            </div>
-            <span className="section-title-badge">
-              👇 Tocá una categoría para pedir
-            </span>
-          </div>
+          {renderSearchBar()}
 
-          <div className="digital-categories">
-            {s.catalog.categories.map((c) => (
-              <button
-                className="digital-category"
-                key={c.id}
-                onClick={() => openCategory(c.id)}
-              >
-                <div className="category-photo">
-                  <Photo
-                    src={getCategoryCardImage(c)}
-                    alt={c.name}
-                  />
+          {isSearching ? (
+            renderSearchResults()
+          ) : (
+            <>
+              <div className="menu-section-title">
+                <div className="section-title-left">
+                  <span>NUESTRA CARTA</span>
+                  <h2>¿Qué te gustaría disfrutar hoy?</h2>
                 </div>
-                <span>
-                  <span>
-                    <small>DESCUBRÍ</small>
-                    {c.name}
-                  </span>
-                  <span className="category-arrow" aria-hidden="true">
-                    ↗
-                  </span>
+                <span className="section-title-badge">
+                  👇 Tocá una categoría para pedir
                 </span>
-              </button>
-            ))}
-          </div>
+              </div>
 
-          {!s.catalog.categories.length && (
-            <p className="note">
-              La carta todavía no tiene categorías visibles. Consultá a la moza.
-            </p>
+              <div className="digital-categories">
+                {s.catalog.categories.map((c) => (
+                  <button
+                    className="digital-category"
+                    key={c.id}
+                    onClick={() => openCategory(c.id)}
+                  >
+                    <div className="category-photo">
+                      <Photo
+                        src={getCategoryCardImage(c)}
+                        alt={c.name}
+                      />
+                    </div>
+                    <span>
+                      <span>
+                        <small>DESCUBRÍ</small>
+                        {c.name}
+                      </span>
+                      <span className="category-arrow" aria-hidden="true">
+                        ↗
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              {!s.catalog.categories.length && (
+                <p className="note">
+                  La carta todavía no tiene categorías visibles. Consultá a la moza.
+                </p>
+              )}
+            </>
           )}
         </>
       ) : (
@@ -541,243 +777,130 @@ export default function DigitalMenu({ table }) {
             <span className="editorial-table-chip">{tableLabel(s, table)}</span>
           </div>
 
-          <article className="editorial-card">
-            <div className="editorial-header">
-              <div className="editorial-header-text">
-                <span className="editorial-script-eyebrow">menú</span>
-                <h1 className="editorial-title">{cat.name.replace(/\//g, " / ").toUpperCase()}</h1>
-                <div className="editorial-brand-stamp">
-                  <span className="stamp-sub">NANIFER</span>
-                  <span className="stamp-main">CAFÉ BAR · HELADERÍA</span>
+          {renderSearchBar(`Buscar en ${cat.name} o en toda la carta...`)}
+
+          {isSearching ? (
+            renderSearchResults()
+          ) : (
+            <article className="editorial-card">
+              <div className="editorial-header">
+                <div className="editorial-header-text">
+                  <span className="editorial-script-eyebrow">menú</span>
+                  <h1 className="editorial-title">{cat.name.replace(/\//g, " / ").toUpperCase()}</h1>
+                  <div className="editorial-brand-stamp">
+                    <span className="stamp-sub">NANIFER</span>
+                    <span className="stamp-main">CAFÉ BAR · HELADERÍA</span>
+                  </div>
+                  {cat.note && <aside className="editorial-cat-note">{cat.note}</aside>}
                 </div>
-                {cat.note && <aside className="editorial-cat-note">{cat.note}</aside>}
+
+                <div className="editorial-art-composition">
+                  <img
+                    src={cat.image || getCategoryHeaderImage(cat.name)}
+                    alt={cat.name}
+                    className="editorial-art-img"
+                    fetchPriority="high"
+                  />
+                </div>
               </div>
 
-              <div className="editorial-art-composition">
-                <img
-                  src={cat.image || getCategoryHeaderImage(cat.name)}
-                  alt={cat.name}
-                  className="editorial-art-img"
-                  fetchPriority="high"
-                />
-              </div>
-            </div>
+              {(() => {
+                const { sectionsConfig, getSectionId } = resolveCategorySections(cat);
 
-            {(() => {
-              const isBebidas = (cat.name || "").toLowerCase().includes("bebid");
-              const renderProductRow = (p) => {
-                const hasOptions =
-                  (p.sizes?.length > 0) ||
-                  (p.extras?.length > 0) ||
-                  (p.flavorOptions?.length > 0) ||
-                  (p.preparationOptions?.length > 0) ||
-                  isIceCreamDipEligible(p) ||
-      (ASK_ICE_CREAM_FLAVORS && isIceCreamProduct(p)) ||
-                  (p.comboConfig?.is_combo);
-                const prodImg = getProductImage(p, cat.name);
-                return (
-                  <div
-                    key={p.id}
-                    className={`editorial-product-row ${!p.available ? "unavailable" : ""}`}
-                    onClick={() => {
-                      if (!p.available) return;
-                      if (hasOptions) setProduct(p);
-                      else handleQuickAdd(p);
-                    }}
-                  >
-                    <div className="editorial-product-thumb">
-                      <img
-                        src={prodImg}
-                        alt={p.name}
-                        loading="lazy"
-                        onError={(e) => {
-                          e.currentTarget.onerror = null;
-                          if (prodImg && prodImg.startsWith("/menu/") && !prodImg.startsWith("/menu/headers/")) {
-                            const filename = prodImg.replace("/menu/", "");
-                            e.currentTarget.src = "/api/uploads/menu/" + filename;
-                            return;
-                          }
-                          e.currentTarget.src = getCategoryCardImage({ name: cat?.name || p.category });
-                        }}
-                      />
-                    </div>
-
-                    <div className="editorial-item-info">
-                      <div className="editorial-title-line">
-                        <h2 className="editorial-product-name">{p.name.toUpperCase()}</h2>
-                        <span className="editorial-dots" aria-hidden="true" />
-                        <span className="editorial-price">
-                          {p.pricePending ? "Consultar" : money(p.price)}
-                        </span>
-                      </div>
-
-                      {p.description && (
-                        <p className="editorial-product-desc">{p.description}</p>
-                      )}
-
-                      {p.comboConfig?.is_combo && (
-                        <div className="editorial-sizes-pills">
-                          <span className="editorial-size-tag" style={{ background: '#fff7ed', color: '#ea580c', border: '1px solid #fed7aa', fontWeight: 700 }}>
-                            Armá tu combo ✨
-                          </span>
-                        </div>
-                      )}
-
-                      {p.sizes?.length > 0 && (
-                        <div className="editorial-sizes-pills">
-                          {p.sizes.map((z) => {
-                            const sizePrice =
-                              z.salePrice != null && z.salePrice !== ""
-                                ? z.salePrice
-                                : z.price != null && p.price != null
-                                ? Number(p.price) + Number(z.price)
-                                : z.price != null
-                                ? z.price
-                                : p.price;
-                            return (
-                              <span key={z.name} className="editorial-size-tag">
-                                {z.name}
-                                {sizePrice != null ? ` · ${money(sizePrice)}` : ""}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {p.flavorOptions?.length > 0 && (
-                        <div className="editorial-sizes-pills">
-                          <span className="editorial-size-tag" style={{ background: '#f8fafc', color: '#475569', border: '1px solid #cbd5e1' }}>
-                            Sabores: {p.flavorOptions.join(" · ")}
-                          </span>
-                        </div>
-                      )}
-
-                      {p.preparationOptions?.length > 0 && (
-                        <div className="editorial-sizes-pills">
-                          <span className="editorial-size-tag" style={{ background: '#f0f9ff', color: '#0369a1', border: '1px solid #bae6fd' }}>
-                            Base: {p.preparationOptions.join(" · ")}
-                          </span>
-                        </div>
-                      )}
-
-                      {!p.available && !p.pricePending && (
-                        <span className="editorial-unavailable-badge">Agotado</span>
+                if (!sectionsConfig) {
+                  return (
+                    <div className="editorial-products-list">
+                      {products.map((p) => renderProductRow(p))}
+                      {!products.length && (
+                        <p className="editorial-empty-msg">
+                          Todavía no hay productos en esta categoría. Consultá a la moza.
+                        </p>
                       )}
                     </div>
+                  );
+                }
 
-                    <button
-                      type="button"
-                      className="editorial-add-btn"
-                      disabled={!p.available || cart.length >= 50 || !!localStorage.getItem("nf.public.pending." + table)}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (hasOptions) setProduct(p);
-                        else handleQuickAdd(p);
-                      }}
-                      aria-label={`Agregar ${p.name}`}
-                      title={hasOptions ? "Personalizar y agregar" : "Agregar 1 al pedido"}
-                    >
-                      +
-                    </button>
-                  </div>
-                );
-              };
+                const groupedSections = sectionsConfig.map((sec) => ({
+                  ...sec,
+                  items: products.filter((p) => getSectionId(p) === sec.id),
+                })).filter((sec) => sec.items.length > 0);
 
-              const { sectionsConfig, getSectionId } = resolveCategorySections(cat);
+                const visibleSections =
+                  subFilter === "all"
+                    ? groupedSections
+                    : groupedSections.filter((sec) => sec.id === subFilter);
 
-              if (!sectionsConfig) {
                 return (
-                  <div className="editorial-products-list">
-                    {products.map(renderProductRow)}
-                    {!products.length && (
-                      <p className="editorial-empty-msg">
-                        Todavía no hay productos en esta categoría. Consultá a la moza.
-                      </p>
-                    )}
-                  </div>
-                );
-              }
-
-              const groupedSections = sectionsConfig.map((sec) => ({
-                ...sec,
-                items: products.filter((p) => getSectionId(p) === sec.id),
-              })).filter((sec) => sec.items.length > 0);
-
-              const visibleSections =
-                subFilter === "all"
-                  ? groupedSections
-                  : groupedSections.filter((sec) => sec.id === subFilter);
-
-              return (
-                <>
-                  {groupedSections.length > 1 && (
-                    <nav className="editorial-subnav" aria-label={`Subsecciones de ${cat.name}`}>
-                      <span className="editorial-subnav-label">IR RÁPIDO A SECCIÓN:</span>
-                      <div className="editorial-subnav-pills">
-                        <button
-                          type="button"
-                          className={`editorial-subnav-pill ${subFilter === "all" ? "active" : ""}`}
-                          onClick={() => setSubFilter("all")}
-                        >
-                          <span className="subnav-pill-icon">✨</span>
-                          <span>Ver todo ({products.length})</span>
-                        </button>
-                        {groupedSections.map((sec) => (
+                  <>
+                    {groupedSections.length > 1 && (
+                      <nav className="editorial-subnav" aria-label={`Subsecciones de ${cat.name}`}>
+                        <span className="editorial-subnav-label">IR RÁPIDO A SECCIÓN:</span>
+                        <div className="editorial-subnav-pills">
                           <button
-                            key={sec.id}
                             type="button"
-                            className={`editorial-subnav-pill ${subFilter === sec.id ? "active" : ""}`}
-                            onClick={() => setSubFilter(sec.id)}
+                            className={`editorial-subnav-pill ${subFilter === "all" ? "active" : ""}`}
+                            onClick={() => setSubFilter("all")}
                           >
-                            <span className="subnav-pill-icon">{sec.icon}</span>
-                            <span>{sec.shortLabel}</span>
-                            <small className="subnav-pill-count">{sec.items.length}</small>
+                            <span className="subnav-pill-icon">✨</span>
+                            <span>Ver todo ({products.length})</span>
                           </button>
-                        ))}
-                      </div>
-                    </nav>
-                  )}
-
-                  <div className="editorial-subsections-container">
-                    {visibleSections.map((sec) => (
-                      <section key={sec.id} className="editorial-subsection" id={`sec-${sec.id}`}>
-                        <div className="editorial-subsection-banner">
-                          <div className="editorial-subsection-badge" aria-hidden="true">
-                            {sec.icon}
-                          </div>
-                          <div className="editorial-subsection-titles">
-                            <span className="editorial-subsection-eyebrow">{sec.eyebrow}</span>
-                            <h2 className="editorial-subsection-title">{sec.title}</h2>
-                            <p className="editorial-subsection-subtitle">{sec.subtitle}</p>
-                          </div>
+                          {groupedSections.map((sec) => (
+                            <button
+                              key={sec.id}
+                              type="button"
+                              className={`editorial-subnav-pill ${subFilter === sec.id ? "active" : ""}`}
+                              onClick={() => setSubFilter(sec.id)}
+                            >
+                              <span className="subnav-pill-icon">{sec.icon}</span>
+                              <span>{sec.shortLabel}</span>
+                              <small className="subnav-pill-count">{sec.items.length}</small>
+                            </button>
+                          ))}
                         </div>
-                        <div className="editorial-products-list">
-                          {sec.items.map(renderProductRow)}
-                        </div>
-                      </section>
-                    ))}
-
-                    {!products.length && (
-                      <p className="editorial-empty-msg">
-                        Todavía no hay productos en esta categoría. Consultá a la moza.
-                      </p>
+                      </nav>
                     )}
-                  </div>
-                </>
-              );
-            })()}
 
-            {products.some((p) => p.sizes?.some((z) => z.max > 0)) && (
-              <section className="editorial-flavors-section">
-                <h3>SABORES DISPONIBLES DE HOY</h3>
-                <p>
-                  {s.catalog.flavors
-                    .map((f) => f.name + (f.available ? "" : " (agotado)"))
-                    .join(" · ")}
-                </p>
-              </section>
-            )}
-          </article>
+                    <div className="editorial-subsections-container">
+                      {visibleSections.map((sec) => (
+                        <section key={sec.id} className="editorial-subsection" id={`sec-${sec.id}`}>
+                          <div className="editorial-subsection-banner">
+                            <div className="editorial-subsection-badge" aria-hidden="true">
+                              {sec.icon}
+                            </div>
+                            <div className="editorial-subsection-titles">
+                              <span className="editorial-subsection-eyebrow">{sec.eyebrow}</span>
+                              <h2 className="editorial-subsection-title">{sec.title}</h2>
+                              <p className="editorial-subsection-subtitle">{sec.subtitle}</p>
+                            </div>
+                          </div>
+                          <div className="editorial-products-list">
+                            {sec.items.map((p) => renderProductRow(p))}
+                          </div>
+                        </section>
+                      ))}
+
+                      {!products.length && (
+                        <p className="editorial-empty-msg">
+                          Todavía no hay productos en esta categoría. Consultá a la moza.
+                        </p>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+
+              {products.some((p) => p.sizes?.some((z) => z.max > 0)) && (
+                <section className="editorial-flavors-section">
+                  <h3>SABORES DISPONIBLES DE HOY</h3>
+                  <p>
+                    {s.catalog.flavors
+                      .map((f) => f.name + (f.available ? "" : " (agotado)"))
+                      .join(" · ")}
+                  </p>
+                </section>
+              )}
+            </article>
+          )}
         </div>
       )}
 
