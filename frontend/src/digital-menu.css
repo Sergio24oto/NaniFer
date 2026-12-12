@@ -1505,6 +1505,120 @@ body.public-menu-page > div > header {
   margin: 14px 0 10px;
 }
 
+.combo-multi-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #fdf8f2;
+  border: 1.5px solid #ead8c3;
+}
+
+.combo-multi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.combo-multi-status {
+  font-size: 13px;
+  font-weight: 700;
+  color: #4a2e1b;
+}
+
+.combo-same-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1.5px solid #d4a373;
+  background: #ffffff;
+  color: #6b3f1d;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.combo-same-btn:hover {
+  background: #fef3e6;
+  border-color: #b45309;
+}
+
+.combo-same-btn.active {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(22, 163, 74, 0.22);
+}
+
+.combo-unit-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.combo-unit-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 10px;
+  border: 1.5px solid #e2d5c5;
+  background: #ffffff;
+  color: #5b4333;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.combo-unit-tab.active {
+  background: #2a1910;
+  border-color: #2a1910;
+  color: #faf4e8;
+  box-shadow: 0 2px 6px rgba(42, 25, 16, 0.2);
+}
+
+.combo-unit-tab.ready:not(.active) {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.combo-unit-tab-dot {
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.combo-unit-tab.ready .combo-unit-tab-dot {
+  color: #16a34a;
+}
+
+.combo-unit-tab.active.ready .combo-unit-tab-dot {
+  color: #86efac;
+}
+
+.combo-unit-tab.pending .combo-unit-tab-dot {
+  color: #ea580c;
+}
+
+.combo-unit-tab.active.pending .combo-unit-tab-dot {
+  color: #fbbf24;
+}
+
 .combo-step-card {
   border: 1.5px solid #e2e8f0;
   border-radius: 14px;

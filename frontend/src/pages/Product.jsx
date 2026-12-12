@@ -1,34 +1,19 @@
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { Modal } from "../components";
 import { money, estimate, isIceCreamProduct, getIceCreamMaxFlavors, ASK_ICE_CREAM_FLAVORS, isIceCreamDipEligible } from "../domain";
 import { useStore } from "../store";
+import {
+  isCoffeeOption,
+  createEmptyComboUnit,
+  cloneComboUnit,
+  hasAnyCoffeeSelection,
+  getMissingComboStep,
+  resizeComboUnits,
+  syncAllComboUnits,
+  buildComboCartItems,
+} from "../comboUtils";
 
-export function isCoffeeOption(optionName) {
-  if (!optionName) return false;
-  const n = String(optionName).toLowerCase();
-  if (
-    n.includes("té") ||
-    n.includes("te") ||
-    n.includes("mate") ||
-    n.includes("jugo") ||
-    n.includes("chocolatada")
-  ) {
-    return false;
-  }
-  return (
-    n.includes("caf") ||
-    n.includes("cortado") ||
-    n.includes("leche") ||
-    n.includes("lágrima") ||
-    n.includes("lagrima") ||
-    n.includes("jarrito") ||
-    n.includes("capuchino") ||
-    n.includes("submarino") ||
-    n.includes("expreso") ||
-    n.includes("espresso") ||
-    n.includes("americano")
-  );
-}
+export { isCoffeeOption };
 
 export default function Product({ product: initialProduct, onClose, onAdd, manual = false }) {
   const { catalog } = useStore();
@@ -75,12 +60,31 @@ export default function Product({ product: initialProduct, onClose, onAdd, manua
   const coffeeUpgradePrice = Number(upgradeConfig.price) || 500;
   const coffeeUpgradeLabel = (upgradeConfig.label || "Café Grande").trim();
 
-  const [upgradeCoffee, setUpgradeCoffee] = useState(false);
+  const [comboUnits, setComboUnits] = useState(() => [createEmptyComboUnit(comboSteps)]);
+  const [activeComboIdx, setActiveComboIdx] = useState(0);
+  const [allCombosSame, setAllCombosSame] = useState(false);
+  const comboSwitcherRef = useRef(null);
+
+  const safeComboIdx = Math.min(activeComboIdx, Math.max(0, comboUnits.length - 1));
+  const activeComboUnit = comboUnits[safeComboIdx] || createEmptyComboUnit(comboSteps);
+  const comboSelections = activeComboUnit.selections;
+  const upgradeCoffee = Boolean(activeComboUnit.upgradeCoffee);
 
   const effectiveExtras = chocolateDip ? [...extras, "Baño de chocolate"] : extras;
   const extraPricesMap = { "Baño de chocolate": banoChocolatePrice };
-  const comboCoffeeExtra = (isCombo && upgradeCoffee && isCoffeeUpgradeEnabled) ? coffeeUpgradePrice : 0;
-  const unit = estimate(p, size, effectiveExtras, extraPricesMap) + comboCoffeeExtra;
+  const baseUnit = estimate(p, size, effectiveExtras, extraPricesMap);
+  const comboTotalPrice = isCombo
+    ? comboUnits.reduce(
+        (sum, u) =>
+          sum +
+          baseUnit +
+          (u.upgradeCoffee && isCoffeeUpgradeEnabled && hasAnyCoffeeSelection(u.selections)
+            ? coffeeUpgradePrice
+            : 0),
+        0
+      )
+    : baseUnit * quantity;
+  const unit = baseUnit;
   const toggle = (v, list, set) =>
     set(list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
@@ -129,6 +133,14 @@ export default function Product({ product: initialProduct, onClose, onAdd, manua
   const updateQuantity = (newQty) => {
     const q = Math.max(1, Math.min(99, newQty));
     setQuantity(q);
+    if (isCombo) {
+      const nextSame = q <= 1 ? false : allCombosSame;
+      if (q <= 1 && allCombosSame) {
+        setAllCombosSame(false);
+      }
+      setComboUnits((prev) => resizeComboUnits(prev, q, comboSteps, nextSame));
+      setActiveComboIdx((idx) => Math.min(idx, q - 1));
+    }
     const newNeeded = isPack ? unitsPerPack * q : q;
     if (totalSelectedFlavors > newNeeded) {
       setFlavorCounts({});
@@ -173,59 +185,102 @@ export default function Product({ product: initialProduct, onClose, onAdd, manua
       )
     : unit * quantity;
 
-  const [comboSelections, setComboSelections] = useState(() => {
-    const init = {};
-    for (const step of comboSteps) {
-      if (step.type === 'multiple') {
-        init[step.id] = [];
-      } else {
-        init[step.id] = step.options?.length === 1 ? step.options[0] : "";
+  const updateActiveComboUnit = (updater) => {
+    setComboUnits((prev) => {
+      const targetIdx = Math.min(activeComboIdx, Math.max(0, prev.length - 1));
+      const base = prev[targetIdx] || createEmptyComboUnit(comboSteps);
+      const updated = updater(base);
+      if (allCombosSame) {
+        return prev.map(() => cloneComboUnit(updated));
       }
-    }
-    return init;
-  });
-
-  const selectComboSingle = (stepId, opt) => {
-    const isDeselecting = comboSelections[stepId] === opt;
-    const nextVal = isDeselecting ? "" : opt;
-    setComboSelections(prev => ({
-      ...prev,
-      [stepId]: nextVal
-    }));
-    if (!isCoffeeOption(nextVal)) {
-      setUpgradeCoffee(false);
-    }
-  };
-
-  const toggleComboMultiple = (stepId, opt, max = 2) => {
-    setComboSelections(prev => {
-      const current = prev[stepId] || [];
-      const count = current.filter(x => x === opt).length;
-      if (current.length < max) {
-        return { ...prev, [stepId]: [...current, opt] };
-      } else {
-        if (count > 0) {
-          const idx = current.lastIndexOf(opt);
-          const next = [...current];
-          next.splice(idx, 1);
-          return { ...prev, [stepId]: next };
-        } else {
-          const next = [...current.slice(1), opt];
-          return { ...prev, [stepId]: next };
-        }
-      }
+      return prev.map((u, i) => (i === targetIdx ? updated : u));
     });
   };
 
-  const missingComboStep = isCombo && comboSteps.find(step => {
-    if (!step.required) return false;
-    const val = comboSelections[step.id];
-    if (step.type === 'multiple') {
-      const min = step.min || step.max || 1;
-      return !val || val.length < min;
+  const toggleAllCombosSame = () => {
+    if (!allCombosSame) {
+      setComboUnits((prev) => {
+        const targetIdx = Math.min(activeComboIdx, Math.max(0, prev.length - 1));
+        const activeHasAny = Object.values(prev[targetIdx]?.selections || {}).some((v) =>
+          Array.isArray(v) ? v.length > 0 : Boolean(v)
+        );
+        const sourceIdx = activeHasAny ? targetIdx : 0;
+        return syncAllComboUnits(prev, sourceIdx);
+      });
+      setActiveComboIdx(0);
+      setAllCombosSame(true);
+    } else {
+      setAllCombosSame(false);
     }
-    return !val || !val.trim();
-  });
+  };
+
+  const selectComboSingle = (stepId, opt) => {
+    updateActiveComboUnit((u) => {
+      const isDeselecting = u.selections[stepId] === opt;
+      const nextVal = isDeselecting ? "" : opt;
+      const nextSelections = { ...u.selections, [stepId]: nextVal };
+      const stillHasCoffee = hasAnyCoffeeSelection(nextSelections);
+      return {
+        ...u,
+        selections: nextSelections,
+        upgradeCoffee: stillHasCoffee ? u.upgradeCoffee : false,
+      };
+    });
+  };
+
+  const toggleComboMultiple = (stepId, opt, max = 2) => {
+    updateActiveComboUnit((u) => {
+      const current = u.selections[stepId] || [];
+      const count = current.filter((x) => x === opt).length;
+      let nextList;
+      if (current.length < max) {
+        nextList = [...current, opt];
+      } else if (count > 0) {
+        const idx = current.lastIndexOf(opt);
+        nextList = [...current];
+        nextList.splice(idx, 1);
+      } else {
+        nextList = [...current.slice(1), opt];
+      }
+      return {
+        ...u,
+        selections: { ...u.selections, [stepId]: nextList },
+      };
+    });
+  };
+
+  const setActiveUpgradeCoffee = (nextVal) => {
+    updateActiveComboUnit((u) => ({
+      ...u,
+      upgradeCoffee: Boolean(nextVal),
+    }));
+  };
+
+  const setActiveComboNotes = (nextText) => {
+    updateActiveComboUnit((u) => ({
+      ...u,
+      notes: nextText,
+    }));
+  };
+
+  const activeMissingComboStep = isCombo
+    ? getMissingComboStep(comboSteps, comboSelections)
+    : null;
+
+  const firstIncompleteComboIdx = isCombo
+    ? comboUnits.findIndex((u) => Boolean(getMissingComboStep(comboSteps, u.selections)))
+    : -1;
+
+  const completedCombosCount = isCombo
+    ? comboUnits.filter((u) => !getMissingComboStep(comboSteps, u.selections)).length
+    : 0;
+
+  const needsNextComboJump =
+    isCombo &&
+    quantity > 1 &&
+    !allCombosSame &&
+    !activeMissingComboStep &&
+    firstIncompleteComboIdx !== -1;
 
   const buttonText = () => {
     if (isMultiSize) {
@@ -234,14 +289,24 @@ export default function Product({ product: initialProduct, onClose, onAdd, manua
       }
       return `Agregar ${totalMultiUnits} ${totalMultiUnits === 1 ? "unidad" : "unidades"} · ${money(totalMultiPrice)}`;
     }
-    if (isCombo && missingComboStep) {
-      if (missingComboStep.type === 'multiple') {
-        const cur = (comboSelections[missingComboStep.id] || []).length;
-        const min = missingComboStep.min || missingComboStep.max || 1;
-        const rem = min - cur;
-        return `${missingComboStep.title} (faltan ${rem}) · ${money(unit * quantity)}`;
+    if (isCombo) {
+      const prefix = quantity > 1 && !allCombosSame ? `Combo ${safeComboIdx + 1}: ` : "";
+      if (activeMissingComboStep) {
+        if (activeMissingComboStep.type === "multiple") {
+          const cur = (comboSelections[activeMissingComboStep.id] || []).length;
+          const min = activeMissingComboStep.min || activeMissingComboStep.max || 1;
+          const rem = min - cur;
+          return `${prefix}${activeMissingComboStep.title} (faltan ${rem}) · ${money(comboTotalPrice)}`;
+        }
+        return `${prefix}${activeMissingComboStep.title} · ${money(comboTotalPrice)}`;
       }
-      return `${missingComboStep.title} · ${money(unit * quantity)}`;
+      if (needsNextComboJump) {
+        return `Siguiente: armar Combo ${firstIncompleteComboIdx + 1} →`;
+      }
+      if (quantity > 1) {
+        return `Agregar ${quantity} combos · ${money(comboTotalPrice)}`;
+      }
+      return `Agregar · ${money(comboTotalPrice)}`;
     }
     if (missingFlavorOption) {
       const remaining = totalUnitsNeeded - totalSelectedFlavors;
@@ -269,42 +334,30 @@ export default function Product({ product: initialProduct, onClose, onAdd, manua
     }
 
     if (isCombo) {
-      const summaryParts = [];
-      for (const step of comboSteps) {
-        const val = comboSelections[step.id];
-        if (Array.isArray(val) && val.length > 0) {
-          const counts = {};
-          val.forEach(v => counts[v] = (counts[v] || 0) + 1);
-          const str = Object.entries(counts).map(([k, c]) => c > 1 ? `${c}x ${k}` : k).join(', ');
-          summaryParts.push(`${step.title}: ${str}`);
-        } else if (val) {
-          const isCoffee = isCoffeeOption(val);
-          const displayVal = (isCoffee && upgradeCoffee && isCoffeeUpgradeEnabled)
-            ? `${val} (GRANDE)`
-            : val;
-          summaryParts.push(`${step.title}: ${displayVal}`);
-        }
+      if (needsNextComboJump) {
+        setActiveComboIdx(firstIncompleteComboIdx);
+        comboSwitcherRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        return;
       }
-      const comboSummary = summaryParts.join(' · ');
-      const comboFinalNotes = [comboSummary, finalNotes].filter(Boolean).join(' | ');
 
-      const comboExtras = (upgradeCoffee && isCoffeeUpgradeEnabled)
-        ? [`${coffeeUpgradeLabel} (+${money(coffeeUpgradePrice)})`]
-        : [];
-
-      onAdd({
-        productId: p.id,
-        name: p.name,
-        size: defaultSize || p.sizes?.[0]?.name || "",
-        flavors: [],
-        extras: comboExtras,
-        preparation: selectedPrep,
-        comboSelections,
-        upgradeCoffee: upgradeCoffee && isCoffeeUpgradeEnabled,
-        notes: comboFinalNotes,
-        quantity,
-        unitPrice: unit,
+      const items = buildComboCartItems({
+        product: p,
+        comboSteps,
+        comboUnits,
+        defaultSize,
+        baseUnitPrice: baseUnit,
+        isCoffeeUpgradeEnabled,
+        coffeeUpgradePrice,
+        coffeeUpgradeLabel,
+        selectedPrep,
+        moneyFn: money,
       });
+
+      if (items.length === 1) {
+        onAdd(items[0]);
+      } else if (items.length > 1) {
+        onAdd(items);
+      }
       return;
     }
 
@@ -418,6 +471,50 @@ export default function Product({ product: initialProduct, onClose, onAdd, manua
 
       {isCombo ? (
         <div className="combo-builder-container">
+          {quantity > 1 && (
+            <div className="combo-multi-bar" ref={comboSwitcherRef}>
+              <div className="combo-multi-top">
+                <span className="combo-multi-status">
+                  {allCombosSame
+                    ? `Configurando los ${quantity} combos iguales`
+                    : `Armá cada combo (${completedCombosCount}/${quantity} listos)`}
+                </span>
+                <button
+                  type="button"
+                  className={`combo-same-btn ${allCombosSame ? "active" : ""}`}
+                  aria-pressed={allCombosSame}
+                  onClick={toggleAllCombosSame}
+                >
+                  {allCombosSame ? "✓ Todos los combos iguales" : "Todos los combos iguales"}
+                </button>
+              </div>
+
+              {!allCombosSame && (
+                <div className="combo-unit-tabs" role="tablist" aria-label="Combos a configurar">
+                  {comboUnits.map((u, i) => {
+                    const isReady = !getMissingComboStep(comboSteps, u.selections);
+                    const isActive = i === safeComboIdx;
+                    return (
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        key={i}
+                        className={`combo-unit-tab ${isActive ? "active" : ""} ${isReady ? "ready" : "pending"}`}
+                        onClick={() => setActiveComboIdx(i)}
+                      >
+                        <span>Combo {i + 1}</span>
+                        <span className="combo-unit-tab-dot" aria-hidden="true">
+                          {isReady ? "✓" : "•"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {comboSteps.map((step, idx) => {
             const stepNum = idx + 1;
             const isMultiple = step.type === "multiple";
@@ -494,7 +591,7 @@ export default function Product({ product: initialProduct, onClose, onAdd, manua
                     <button
                       type="button"
                       className={`combo-coffee-upgrade-btn ${upgradeCoffee ? "active" : ""}`}
-                      onClick={() => setUpgradeCoffee(!upgradeCoffee)}
+                      onClick={() => setActiveUpgradeCoffee(!upgradeCoffee)}
                     >
                       {upgradeCoffee ? "✓ Grande sumado" : `+ Agrandar (+${money(coffeeUpgradePrice)})`}
                     </button>
@@ -841,11 +938,15 @@ export default function Product({ product: initialProduct, onClose, onAdd, manua
       )}
 
       <label>
-        Observaciones
+        {isCombo && quantity > 1 && !allCombosSame
+          ? `Observaciones (Combo ${safeComboIdx + 1})`
+          : "Observaciones"}
         <textarea
-          value={notes}
+          value={isCombo ? activeComboUnit.notes || "" : notes}
           maxLength={300}
-          onChange={(e) => setNotes(e.target.value)}
+          onChange={(e) =>
+            isCombo ? setActiveComboNotes(e.target.value) : setNotes(e.target.value)
+          }
           placeholder="Por ejemplo: bien fría, vaso con hielo, etc."
         />
       </label>
@@ -855,7 +956,7 @@ export default function Product({ product: initialProduct, onClose, onAdd, manua
         disabled={
           !p.available ||
           missingPreparation ||
-          (isCombo && Boolean(missingComboStep)) ||
+          (isCombo && Boolean(activeMissingComboStep)) ||
           (isMultiSize && totalMultiUnits < 1) ||
           (!isCombo && !isMultiSize && p.sizes?.length > 0 && !p.sizes.some(z => z.name === size && z.available !== false)) ||
           (!isCombo && !isMultiSize && missingIceCreamFlavors) ||
